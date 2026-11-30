@@ -139,9 +139,22 @@ const CAL = {};
 const iscritti = {};
 function calFinto(nome, prop) { const c = { id: nuovoId('C') + '@group', nome, proprietario: prop, condiviso: [], eventi: {} }; CAL[c.id] = c; return c; }
 function puoUsareCal(c) { return c.proprietario === UTENTE || c.condiviso.includes(UTENTE); }
+// i giorni in cui cade un evento (anche ripetuto), tolte le singole volte cancellate
+function volteDi(ev, fino) {
+  if (!ev.serie) return [ev.inizio];
+  const out = [], i = ev.inizio;
+  for (let n = 0; n < 500; n++) {
+    const d = ev.serie.regola === 'S' ? new Date(i.getFullYear(), i.getMonth(), i.getDate() + 7 * n, i.getHours(), i.getMinutes())
+      : new Date(i.getFullYear(), i.getMonth() + n * (ev.serie.regola === 'M' ? 1 : 12), i.getDate(), i.getHours(), i.getMinutes());
+    if (d > fino || (ev.serie.fino && d > ev.serie.fino)) break;
+    if (d.getDate() !== i.getDate() && ev.serie.regola !== 'S') continue;
+    if (!ev.tolte.includes(+d)) out.push(d);
+  }
+  return out;
+}
 function vistaCal(c) {
   const crea = (titolo, inizio, opz, serie) => {
-    const ev = { id: nuovoId('E'), titolo, inizio, serie: !!serie, tag: {}, reminder: [] };
+    const ev = { id: nuovoId('E'), titolo, inizio, serie: serie || null, tolte: [], tag: {}, reminder: [] };
     c.eventi[ev.id] = ev;
     return {
       getId: () => ev.id, setTag: (k, v) => { ev.tag[k] = v; }, removeAllReminders: () => { ev.reminder = []; },
@@ -151,10 +164,13 @@ function vistaCal(c) {
   return {
     getId: () => c.id, getName: () => c.nome, getColor: () => '#f00', isSelected: () => true, isHidden: () => false,
     createAllDayEvent: (t, d, o) => crea(t, d, o), createEvent: (t, d, f, o) => crea(t, d, o),
-    createAllDayEventSeries: (t, d, r, o) => crea(t, d, o, true), createEventSeries: (t, d, f, r, o) => crea(t, d, o, true),
+    createAllDayEventSeries: (t, d, r, o) => crea(t, d, o, r), createEventSeries: (t, d, f, r, o) => crea(t, d, o, r),
     getEventSeriesById: id => c.eventi[id] ? { deleteEventSeries: () => { delete c.eventi[id]; } } : null,
     getEventById: id => c.eventi[id] ? { deleteEvent: () => { delete c.eventi[id]; } } : null,
-    getEvents: () => []
+    getEvents: (da, a) => Object.values(c.eventi).flatMap(ev => volteDi(ev, a).filter(d => d >= da && d < a).map(d => ({
+      getId: () => ev.id, getStartTime: () => d,
+      deleteEvent: () => { if (ev.serie) ev.tolte.push(+d); else delete c.eventi[ev.id]; }
+    })))
   };
 }
 const principali = {};
@@ -165,7 +181,7 @@ const CalendarApp = {
   createCalendar: (n) => vistaCal(calFinto(n, UTENTE)),
   getDefaultCalendar: () => { if (!principali[UTENTE]) principali[UTENTE] = calFinto(UTENTE, UTENTE); return vistaCal(principali[UTENTE]); },
   getAllCalendars: () => Object.values(CAL).filter(puoUsareCal).map(vistaCal),
-  newRecurrence: () => { const r = { addWeeklyRule: () => r, addMonthlyRule: () => r, addYearlyRule: () => r, until: () => r }; return r; }
+  newRecurrence: () => { const r = { addWeeklyRule: () => { r.regola = 'S'; return r; }, addMonthlyRule: () => { r.regola = 'M'; return r; }, addYearlyRule: () => { r.regola = 'A'; return r; }, until: d => { r.fino = d; return r; } }; return r; }
 };
 // Servizio avanzato "Google Calendar API" (attivato)
 const Calendar = { Acl: {
@@ -477,6 +493,79 @@ fetch('../apps-script/Codice.gs').then(r => r.text()).then(codice => {
     const r = salva('Documenti', { personaId: '', tipo: 'Manutenzione caldaia', scadenza: '2027-03-01', preavviso: '30', files: '[]' });
     vero(r.obj.id && r.obj.eventi, 'niente eventi: ' + JSON.stringify(r.obj));
     vero(getTutto().documenti.some(d => d.tipo === 'Manutenzione caldaia' && !d.personaId), 'non salvato');
+  });
+  // --- impegni fatti ---
+  const giorniCal = (o, fino) => { const ev = o.eventi && CAL[idCal].eventi[o.eventi.split('::')[1]]; return ev ? volteDi(ev, new Date(fino + 'T23:59')).map(isoDa_).join(' ') : ''; };
+  prova('Impegni: il campo nuovo e\' in fondo e una riga vecchia si legge giusta', () => {
+    vero(CAMPI.Impegni.indexOf('fatte') === CAMPI.Impegni.length - 1, 'non e\' in fondo: i dati vecchi si sposterebbero!');
+    const f = DRIVE[idFoglio].fogli, prima = f.Impegni;
+    f.Impegni = [prima[0].slice(0, -1), ['vecchio1', 'Dentista', 'Salute', '2026-12-20', '10:00', '', 'no', '', 'Studio', 'nota', 'no', '', '60', 'x::y', 'quando']];
+    FOGLIO_CACHE_ = null;
+    const o = leggi_('Impegni')[0], intestazione = f.Impegni[0].slice(-1)[0];
+    f.Impegni = prima; FOGLIO_CACHE_ = null;
+    vero(o.titolo === 'Dentista' && o.eventi === 'x::y' && o.aggiornato === 'quando' && o.fatte === '', JSON.stringify(o));
+    vero(intestazione === 'fatte', 'intestazione: ' + intestazione);
+  });
+  prova('Fatto su un impegno singolo: via dal calendario, la scheda resta; Annulla lo rimette', () => {
+    const n = eventiIn(idCal);
+    const o = salva('Impegni', { titolo: 'Posta', data: '2026-12-10', oraInizio: '09:00', ripeti: 'no', promemoria: '60' }).obj;
+    const r = segnaFatto(o.id, '2026-12-10', true);
+    vero(eventiIn(idCal) === n && !r.obj.eventi && !r.avviso, 'e\' ancora nel calendario');
+    vero(leggi_('Impegni').some(x => x.id === o.id && x.fatte === '2026-12-10'), 'non salvato');
+    segnaFatto(o.id, '2026-12-10', true);
+    vero(salva('Impegni', Object.assign({}, o, { luogo: 'Salerno' })).obj.fatte === '2026-12-10' && eventiIn(idCal) === n, 'salvando con dati vecchi torna da fare');
+    vero(sincronizzaTutto() > 0 && eventiIn(idCal) === n, 'rifacendo il calendario ritorna');
+    vero(segnaFatto(o.id, '2026-12-10', false).obj.eventi && eventiIn(idCal) === n + 1, 'Annulla non lo rimette');
+    segnaFatto(o.id, '2026-12-10', true);
+    vero(salva('Impegni', Object.assign({}, o, { data: '2026-12-15' })).obj.eventi && eventiIn(idCal) === n + 1, 'spostato a un altro giorno deve tornare da fare');
+    elimina('Impegni', o.id);
+  });
+  prova('Fatto su un impegno che si ripete: toglie SOLO quella volta', () => {
+    const n = eventiIn(idCal);
+    const o = salva('Impegni', { titolo: 'Piscina', data: '2026-12-01', oraInizio: '17:00', ripeti: 'settimanale', ripetiFino: '2026-12-29', promemoria: '60' }).obj;
+    let r = segnaFatto(o.id, '2026-12-08', true);
+    vero(r.obj.eventi === o.eventi, 'ha rifatto tutta la serie');
+    vero(giorniCal(r.obj, '2027-01-31') === '2026-12-01 2026-12-15 2026-12-22 2026-12-29', giorniCal(r.obj, '2027-01-31'));
+    r = salva('Impegni', Object.assign({}, r.obj, { luogo: 'Nuova piscina', fatte: '' }));
+    vero(giorniCal(r.obj, '2027-01-31') === '2026-12-01 2026-12-15 2026-12-22 2026-12-29', 'dopo una modifica: ' + giorniCal(r.obj, '2027-01-31'));
+    segnaFatto(o.id, '2026-12-01', true);
+    sincronizzaTutto();
+    r = { obj: leggi_('Impegni').find(x => x.id === o.id) };
+    vero(giorniCal(r.obj, '2027-01-31') === '2026-12-15 2026-12-22 2026-12-29', 'rifatto il calendario: ' + giorniCal(r.obj, '2027-01-31'));
+    r = segnaFatto(o.id, '2026-12-08', false);
+    vero(giorniCal(r.obj, '2027-01-31') === '2026-12-08 2026-12-15 2026-12-22 2026-12-29', 'dopo Annulla: ' + giorniCal(r.obj, '2027-01-31'));
+    ['2026-12-08', '2026-12-15', '2026-12-22', '2026-12-29'].forEach(g => { r = segnaFatto(o.id, g, true); });
+    vero(!r.obj.eventi && eventiIn(idCal) === n, 'tutte fatte ma la serie e\' rimasta');
+    elimina('Impegni', o.id);
+  });
+  prova('Ogni mese il 31: i mesi corti si saltano', () => {
+    const o = salva('Impegni', { titolo: 'Fine mese', data: '2027-01-31', tuttoIlGiorno: 'si', ripeti: 'mensile', promemoria: '0' }).obj;
+    const r = segnaFatto(o.id, '2027-01-31', true);
+    vero(giorniCal(r.obj, '2027-06-01').startsWith('2027-03-31 2027-05-31'), giorniCal(r.obj, '2027-06-01'));
+    const r2 = salva('Impegni', r.obj);
+    vero(giorniCal(r2.obj, '2027-06-01') === '2027-03-31 2027-05-31', 'rifatta: ' + giorniCal(r2.obj, '2027-06-01'));
+    elimina('Impegni', o.id);
+  });
+  prova('Fatto: giorno sbagliato rifiutato, un estraneo non puo\' usarlo', () => {
+    const o = salva('Impegni', { titolo: 'Prova', data: '2026-12-03', ripeti: 'settimanale', promemoria: '0' }).obj;
+    lancia(() => segnaFatto(o.id, '2026-12-04', true), 'spostato');
+    lancia(() => segnaFatto(o.id, 'boh', true), 'spostato');
+    lancia(() => segnaFatto('nonesiste', '2026-12-03', true), 'non c\'è più');
+    UTENTE = 'estraneo@example.com'; FOGLIO_CACHE_ = null;
+    lancia(() => segnaFatto(o.id, '2026-12-03', true));
+    UTENTE = 'carmine@example.com'; FOGLIO_CACHE_ = null;
+    elimina('Impegni', o.id);
+  });
+  prova('Calendario non raggiungibile: lo dico e tengo il collegamento per riprovare', () => {
+    const o = salva('Impegni', { titolo: 'Prova', data: '2026-12-03', ripeti: 'no', promemoria: '0' }).obj;
+    const b = salva('Pagamenti', { titolo: 'Gas', scadenza: '2026-12-17', importo: '92,79', pagata: '', files: '[]' }).obj;
+    const c = CAL[idCal]; delete CAL[idCal];
+    const r = segnaFatto(o.id, '2026-12-03', true), rb = salva('Pagamenti', Object.assign({}, b, { pagata: 'si' }));
+    CAL[idCal] = c; scriptProps.setProperty('calendarioId', idCal);
+    vero(r.avviso && r.obj.fatte && r.obj.eventi === o.eventi, JSON.stringify(r));
+    vero(rb.avviso && rb.obj.eventi === b.eventi, JSON.stringify(rb));
+    vero(!salva('Pagamenti', rb.obj).obj.eventi && !c.eventi[b.eventi.split('::')[1]], 'al secondo tentativo non lo toglie');
+    elimina('Impegni', o.id); elimina('Pagamenti', b.id);
   });
   prova('Cambio calendario (principale) e tutto viene spostato', () => {
     const r = salvaImpostazioni({ calendario: 'principale' });

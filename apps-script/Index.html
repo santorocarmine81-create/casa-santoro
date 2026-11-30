@@ -109,6 +109,18 @@ ol.passi li{margin-bottom:6px}
 .btn.danger{background:var(--danger-soft);color:var(--danger)}
 .btn.small{padding:7px 12px;font-size:14px;border-radius:12px}
 .btn:disabled{opacity:.55;cursor:default}
+.btn.fatto{background:var(--card);border:2px solid var(--accent);color:var(--accent);box-shadow:none;white-space:nowrap;flex:none}
+.lavagna{background:#2f4a41;color:#f6f3e8;border:8px solid #a9774a;border-radius:18px;box-shadow:var(--shadow);padding:14px 16px;margin:14px 0}
+.lavagna h2{margin:0 0 4px;color:inherit;display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.lavagna h2 small{font-size:14px;font-weight:700;color:#cfdcd2}
+.lavagna h3{margin:14px 0 2px;font-size:14px;color:#ffd98a}
+.lavagna .row{border-bottom:1px dashed rgba(246,243,232,.3)}
+.lavagna .row:last-child{border-bottom:0}
+.lavagna .row .s{color:#cfdcd2}
+.lavagna .row .ico{background:rgba(255,255,255,.14)!important}
+.lavagna .btn.fatto{background:transparent;border-color:#f6f3e8;color:#f6f3e8}
+.lavagna .row.via .t{text-decoration:line-through;opacity:.75}
+.lavagna .vuota{padding:14px 0;text-align:center;font-weight:700}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}
 .chip{border:0;border-radius:999px;padding:7px 14px;background:var(--card);box-shadow:var(--shadow);font-weight:700;cursor:pointer;white-space:nowrap}
 .chip.on{background:var(--ink);color:var(--bg)}
@@ -430,15 +442,41 @@ function siRipete(o, s) {
   return false;
 }
 
+/* ---------- Impegni fatti: "fatte" contiene i giorni gia' fatti ---------- */
+const ripeteImp = o => !!o.ripeti && o.ripeti !== 'no';
+const fatteDi = o => String(o.fatte || '').split(',').filter(Boolean);
+const fattoIl = (o, s) => siRipete(o, s) && fatteDi(o).includes(s);
+const daFareIl = (o, s) => siRipete(o, s) && !fatteDi(o).includes(s);
+const IN_CORSO = new Set(); // contro il doppio tocco
+function segnaFatto(id, giorno, fatto) {
+  const k = 'imp' + id + giorno;
+  if (IN_CORSO.has(k)) return;
+  IN_CORSO.add(k);
+  toast(fatto ? 'Segno come fatto… ⏳' : 'Lo rimetto tra le cose da fare… ⏳', 20000);
+  return api('segnaFatto', id, giorno, fatto).then(r => {
+    const i = S.impegni.findIndex(x => x.id === id);
+    if (i >= 0) S.impegni[i] = r.obj;
+    render();
+    toast(r.avviso || (fatto ? 'Fatto ✅ Tolto dal calendario' : 'Rimesso tra le cose da fare e nel calendario 📅'), r.avviso ? 6000 : 3500);
+    return true;
+  }).catch(errore).finally(() => IN_CORSO.delete(k));
+}
+function tastoFatto(id, giorno, fatto) {
+  return `<button class="btn small fatto" onclick="event.stopPropagation();segnaFatto('${id}','${giorno}',${!fatto})">${fatto ? '↩️ Annulla' : '☐ Fatto'}</button>`;
+}
+function tastoPagata(id) {
+  return `<button class="btn small fatto" onclick="event.stopPropagation();segnaPagata('${id}')" title="Tocca quando l'hai pagata">Segna pagata</button>`;
+}
+
 function coseDelGiorno(s, conGoogle) {
   const out = [];
   S.impegni.forEach(o => {
-    if (!siRipete(o, s)) return;
+    if (!daFareIl(o, s)) return;
     const c = catInfo(o.categoria);
     const ids = String(o.persone || '').split(',').filter(Boolean);
     const p = ids.map(persona).filter(Boolean);
     out.push({
-      tipo: 'imp', id: o.id, ico: c[1], colore: p.length === 1 ? p[0].colore : c[2],
+      tipo: 'imp', id: o.id, data: s, ico: c[1], colore: p.length === 1 ? p[0].colore : c[2],
       titolo: o.titolo, ora: o.tuttoIlGiorno === 'si' ? '' : (o.oraInizio || ''),
       sotto: [o.tuttoIlGiorno === 'si' || !o.oraInizio ? 'Tutto il giorno' : o.oraInizio + (o.oraFine ? '–' + o.oraFine : ''), p.map(x => x.nome).join(', '), o.luogo].filter(Boolean).join(' · ')
     });
@@ -472,17 +510,44 @@ function coseDelGiorno(s, conGoogle) {
 }
 
 function rigaCosa(c, data) {
-  const click = c.tipo === 'imp' ? `apriImpegno('${c.id}')` : c.tipo === 'doc' ? `apriDocumento('${c.id}')` : c.tipo === 'per' ? `apriPersona('${c.id}')` : c.tipo === 'pag' ? `apriPagamento('${c.id}')` : '';
+  const click = c.tipo === 'imp' ? `apriImpegno('${c.id}','${c.data}')` : c.tipo === 'doc' ? `apriDocumento('${c.id}')` : c.tipo === 'per' ? `apriPersona('${c.id}')` : c.tipo === 'pag' ? `apriPagamento('${c.id}')` : '';
   return `<div class="row" ${click ? `onclick="${click}"` : 'style="cursor:default"'}>
     <div class="ico" style="background:${c.colore}22">${c.ico}</div>
     <div class="txt"><div class="t">${esc(c.titolo)}</div><div class="s">${data ? esc(quando(data)) + ' · ' : ''}${esc(c.sotto)}</div></div>
-    ${c.google ? '<span class="badge b-grey">Google</span>' : ''}
+    ${c.google ? '<span class="badge b-grey">Google</span>' : c.tipo === 'imp' ? tastoFatto(c.id, c.data, c.fatto) : c.tipo === 'pag' ? tastoPagata(c.id) : ''}
   </div>`;
 }
 
 /* =========================================================
    Home
    ========================================================= */
+function cosaImpegno(o, s) {
+  const c = catInfo(o.categoria);
+  const chi = String(o.persone || '').split(',').map(persona).filter(Boolean).map(x => x.nome).join(', ');
+  return { tipo: 'imp', id: o.id, data: s, ico: c[1], colore: c[2], titolo: o.titolo, fatto: fattoIl(o, s), sotto: [o.oraInizio, chi, o.luogo].filter(Boolean).join(' · ') || 'Tutto il giorno' };
+}
+function vistaLavagna() {
+  const s = oggi(), settimanaFa = addGiorni(s, -7);
+  const diOggi = coseDelGiorno(s, false).filter(c => c.tipo !== 'pag');
+  const indietro = S.impegni.filter(o => !ripeteImp(o) && o.data < s && o.data >= settimanaFa && daFareIl(o, o.data)).sort((a, b) => a.data < b.data ? -1 : 1);
+  const bollette = S.pagamenti.filter(p => p.pagata !== 'si' && p.scadenza && p.scadenza <= s).sort((a, b) => a.scadenza < b.scadenza ? -1 : 1);
+  const fatti = S.impegni.filter(o => fattoIl(o, s));
+  const pagate = S.pagamenti.filter(p => p.pagata === 'si' && p.dataPagamento === s);
+  const nFatte = fatti.length + pagate.length;
+  const nDaFare = diOggi.filter(c => c.tipo === 'imp').length + indietro.length + bollette.length;
+  const rigaBolletta = p => rigaCosa({ tipo: 'pag', id: p.id, ico: catPag(p.categoria)[1], colore: '#d4a017', titolo: p.titolo + (numero(p.importo) ? ' – ' + euro(p.importo) : ''),
+    sotto: p.scadenza < s ? 'Scaduta da ' + (-giorniA(p.scadenza)) + ' gg' : 'Scade oggi' });
+  let h = `<section class="lavagna"><h2><span>📋 Da fare oggi</span><small>${nDaFare ? nDaFare + ' da fare' : 'niente da fare'}${nFatte ? ' · ' + nFatte + (nFatte === 1 ? ' fatta' : ' fatte') : ''}</small></h2>`;
+  h += diOggi.map(c => rigaCosa(c)).join('');
+  if (bollette.length) h += '<h3>💶 Da pagare</h3>' + bollette.map(rigaBolletta).join('');
+  if (indietro.length) h += '<h3>⏰ Rimaste indietro</h3>' + indietro.map(o => rigaCosa(cosaImpegno(o, o.data), o.data)).join('');
+  if (!diOggi.length && !bollette.length && !indietro.length) h += `<div class="vuota">${nFatte ? 'Tutto fatto, bravi! 🎉' : 'Lavagna pulita: oggi niente in programma 😎'}</div>`;
+  if (nFatte) {
+    h += '<h3>✅ Fatte oggi</h3>' + fatti.map(o => rigaCosa(cosaImpegno(o, s)).replace('class="row"', 'class="row via"')).join('') +
+      pagate.map(p => `<div class="row via" onclick="apriPagamento('${p.id}')"><div class="ico">${catPag(p.categoria)[1]}</div><div class="txt"><div class="t">${esc(p.titolo)}</div><div class="s">Pagata${numero(p.importo) ? ' · ' + euro(p.importo) : ''}</div></div></div>`).join('');
+  }
+  return h + `<div class="azioni"><button class="btn small fatto" onclick="apriImpegno(null,'${s}')">➕ Aggiungi per oggi</button></div></section>`;
+}
 function vistaHome() {
   const ora = new Date().getHours();
   const saluto = ora < 6 ? 'Notte fonda' : ora < 13 ? 'Buongiorno' : ora < 18 ? 'Buon pomeriggio' : 'Buonasera';
@@ -500,10 +565,12 @@ function vistaHome() {
   const daPrendere = S.spesa.filter(x => x.preso !== 'si').length;
   const scadNum = scaduti.length + presto.length;
   const daPagare = S.pagamenti.filter(p => p.pagata !== 'si' && p.scadenza && giorniA(p.scadenza) <= 30).sort((a, b) => a.scadenza < b.scadenza ? -1 : 1);
-  const totDaPagare = daPagare.reduce((s, p) => s + numero(p.importo), 0);
+  const prossimePag = daPagare.filter(p => giorniA(p.scadenza) > 0); // quelle di oggi e le scadute stanno sulla lavagna
+  const totDaPagare = prossimePag.reduce((s, p) => s + numero(p.importo), 0);
+  h += vistaLavagna();
   h += `<div class="tiles">
     <button onclick="vai('doc')"><b>📂</b>Documenti<small>${scadNum ? scadNum + ' da guardare' : S.documenti.length + ' in archivio'}</small></button>
-    <button onclick="vai('cal')"><b>📅</b>Calendario<small>${S.impegni.length} impegni</small></button>
+    <button onclick="vai('cal')"><b>📅</b>Calendario<small>${S.impegni.filter(o => ripeteImp(o) || daFareIl(o, o.data)).length} impegni</small></button>
     <button onclick="vai('pag')"><b>💶</b>Bollette<small>${daPagare.length ? daPagare.length + ' da pagare' : 'Tutto pagato'}</small></button>
     <button onclick="vai('spesa')"><b>🛒</b>Spesa<small>${daPrendere ? daPrendere + ' da prendere' : 'Lista vuota'}</small></button>
     <button onclick="vai('fam')"><b>👨‍👩‍👦</b>Famiglia<small>${S.persone.length} persone</small></button>
@@ -514,13 +581,13 @@ function vistaHome() {
   if (scaduti.length) {
     h += `<div class="card"><h2 style="margin-top:0">🚨 Occhio, sono scaduti!</h2>${scaduti.map(rigaDoc).join('')}</div>`;
   }
-  if (daPagare.length) {
-    h += `<div class="card"><h2 style="margin-top:0">💶 Da pagare <span class="mini">${euro(totDaPagare)}</span></h2>${daPagare.map(rigaPagamento).join('')}</div>`;
+  if (prossimePag.length) {
+    h += `<div class="card"><h2 style="margin-top:0">💶 Prossimi pagamenti <span class="mini">${euro(totDaPagare)}</span></h2>${prossimePag.map(rigaPagamento).join('')}</div>`;
   }
   h += `<div class="card"><h2 style="margin-top:0">⏳ Stanno per scadere</h2>${presto.length ? presto.map(rigaDoc).join('') : '<div class="empty"><b>😎</b>Tutto tranquillo, nessuna scadenza vicina.</div>'}</div>`;
 
   const prossimi = [];
-  for (let i = 0; i < 14 && prossimi.length < 12; i++) {
+  for (let i = 1; i < 14 && prossimi.length < 12; i++) {
     const s = addGiorni(oggi(), i);
     coseDelGiorno(s, false).filter(c => c.tipo !== 'doc').forEach(c => prossimi.push([s, c]));
   }
@@ -573,7 +640,7 @@ function badgeGiorni(data) {
 }
 const RIPETE = { settimanale: 'ogni settimana', mensile: 'ogni mese', annuale: 'ogni anno' };
 function prossimaVolta(o, da, a) {
-  for (let s = da; s <= a; s = addGiorni(s, 1)) if (siRipete(o, s)) return s;
+  for (let s = da; s <= a; s = addGiorni(s, 1)) if (daFareIl(o, s)) return s;
   return null;
 }
 function righeElenco() {
@@ -594,14 +661,14 @@ function righeElenco() {
       if (E.chi && !ids.includes(E.chi)) return;
       const ripete = o.ripeti && o.ripeti !== 'no';
       // impegni singoli: anche quelli gia' passati nell'ultimo mese; ripetuti: solo la prossima volta
-      const s = ripete ? prossimaVolta(o, oggiS, fine) : (o.data <= fine && o.data >= addGiorni(oggiS, -30) ? o.data : null);
+      const s = ripete ? prossimaVolta(o, oggiS, fine) : (o.data <= fine && o.data >= addGiorni(oggiS, -30) && daFareIl(o, o.data) ? o.data : null);
       if (!s) return;
       const c = catInfo(o.categoria);
       righe.push({
         data: s, cat: c[1] + ' ' + c[0], cosa: o.titolo + (ripete ? ' 🔁 ' + RIPETE[o.ripeti] : ''),
         chi: ids.map(persona).filter(Boolean).map(x => x.nome).join(', ') || '-',
         rif: [o.tuttoIlGiorno === 'si' || !o.oraInizio ? '' : o.oraInizio + (o.oraFine ? '–' + o.oraFine : ''), o.luogo].filter(Boolean).join(' · ') || '-',
-        note: o.note || '-', click: `apriImpegno('${o.id}')`
+        note: o.note || '-', click: `apriImpegno('${o.id}','${s}')`, tasto: tastoFatto(o.id, s, false)
       });
     });
   }
@@ -610,8 +677,21 @@ function righeElenco() {
       if (p.pagata === 'si' || !p.scadenza || p.scadenza > fine) return;
       if (E.chi && p.personaId !== E.chi) return;
       const c = catPag(p.categoria), chi = persona(p.personaId);
-      righe.push({ data: p.scadenza, cat: c[1] + ' ' + c[0], cosa: 'Da pagare: ' + p.titolo, chi: chi ? chi.nome : '-', rif: [euro(p.importo), p.metodo].filter(Boolean).join(' · ') || '-', note: p.periodo || p.note || '-', click: `apriPagamento('${p.id}')` });
+      righe.push({ data: p.scadenza, cat: c[1] + ' ' + c[0], cosa: 'Da pagare: ' + p.titolo, chi: chi ? chi.nome : '-', rif: [euro(p.importo), p.metodo].filter(Boolean).join(' · ') || '-', note: p.periodo || p.note || '-', click: `apriPagamento('${p.id}')`, tasto: tastoPagata(p.id) });
     });
+  }
+  if (E.tipo === 'fatti') {
+    S.impegni.forEach(o => {
+      const ids = String(o.persone || '').split(',').filter(Boolean);
+      if (E.chi && !ids.includes(E.chi)) return;
+      const c = catInfo(o.categoria);
+      fatteDi(o).filter(s => siRipete(o, s)).forEach(s => righe.push({
+        data: s, cat: c[1] + ' ' + c[0], cosa: o.titolo, chi: ids.map(persona).filter(Boolean).map(x => x.nome).join(', ') || '-',
+        rif: [o.oraInizio, o.luogo].filter(Boolean).join(' · ') || '-', note: o.note || '-', click: `apriImpegno('${o.id}','${s}')`,
+        badge: '<span class="badge b-green">✅ Fatto</span>', tasto: tastoFatto(o.id, s, true)
+      }));
+    });
+    return righe.sort((a, b) => a.data < b.data ? 1 : a.data > b.data ? -1 : 0);
   }
   if (!E.tipo || E.tipo === 'comp') {
     S.persone.forEach(p => {
@@ -671,6 +751,7 @@ function vistaElenco() {
       <option value="imp" ${sel(E.tipo, 'imp')}>Solo impegni</option>
       <option value="pag" ${sel(E.tipo, 'pag')}>Solo bollette e pagamenti</option>
       <option value="comp" ${sel(E.tipo, 'comp')}>Solo compleanni</option>
+      <option value="fatti" ${sel(E.tipo, 'fatti')}>✅ Impegni già fatti</option>
       <option value="google" ${sel(E.tipo, 'google')}>Solo il mio Google Calendar</option>
     </select>
   </div>
@@ -683,8 +764,8 @@ function vistaElenco() {
     <span><i style="background:#eab308"></i>16-30 gg</span>
     <span><i style="background:var(--ok)"></i>Oltre 30 gg</span>
   </div>`;
-  if (!righe.length) return h + `<div class="card"><div class="empty"><b>🌴</b>Niente in questo periodo. Che pace!</div></div>`;
-  h += `<p class="mini" style="margin:0 0 8px">${righe.length} ${righe.length === 1 ? 'cosa' : 'cose'} · gli scaduti li vedi sempre in cima, così non ti scappano</p>
+  if (!righe.length) return h + `<div class="card"><div class="empty"><b>🌴</b>${E.tipo === 'fatti' ? 'Ancora nessun impegno segnato come fatto.' : 'Niente in questo periodo. Che pace!'}</div></div>`;
+  h += `<p class="mini" style="margin:0 0 8px">${righe.length} ${righe.length === 1 ? 'cosa' : 'cose'}${E.tipo === 'fatti' ? ' · le più recenti in cima' : ' · gli scaduti li vedi sempre in cima, così non ti scappano'}</p>
   <div class="tabella"><table>
     <thead><tr><th>Data</th><th>Categoria</th><th>Cosa</th><th>Chi</th><th>Riferimento</th><th>Giorni</th><th>Note</th></tr></thead>
     <tbody>${righe.map(r => `<tr onclick="${r.click}"${r.google ? ' class="google"' : ''}>
@@ -693,7 +774,7 @@ function vistaElenco() {
       <td class="cosa">${esc(r.cosa)}</td>
       <td data-l="Chi"${r.chi === "-" ? " class=\"vuoto\"" : ""}>${esc(r.chi)}</td>
       <td data-l="Riferimento"${r.rif === "-" ? " class=\"vuoto\"" : ""}>${esc(r.rif)}</td>
-      <td class="giorni">${badgeGiorni(r.data)}</td>
+      <td class="giorni">${r.badge || badgeGiorni(r.data)}${r.tasto ? `<div style="margin-top:6px">${r.tasto}</div>` : ''}</td>
       <td data-l="Note" class="note${r.note === "-" ? " vuoto" : ""}">${esc(r.note)}</td>
     </tr>`).join('')}</tbody>
   </table></div>`;
@@ -938,9 +1019,12 @@ function apriImpegno(id, data) {
   const o = id ? Object.assign({}, S.impegni.find(x => x.id === id)) : {
     titolo: '', categoria: 'Altro', data: data || oggi(), oraInizio: '', oraFine: '', tuttoIlGiorno: 'no', persone: '', luogo: '', note: '', ripeti: 'no', ripetiFino: '', promemoria: '60'
   };
+  // di quale volta parliamo: il giorno toccato oppure la prossima ancora da fare
+  const volta = !id ? '' : !ripeteImp(o) ? o.data : data && siRipete(o, data) ? data : prossimaVolta(o, oggi(), addGiorni(oggi(), 370));
   const sel = String(o.persone || '').split(',');
   const prom = [['0', 'Nessuno'], ['10', '10 minuti prima'], ['30', '30 minuti prima'], ['60', '1 ora prima'], ['120', '2 ore prima'], ['1440', 'Il giorno prima'], ['2880', '2 giorni prima'], ['10080', '1 settimana prima']];
   apriFinestra(`<h3>${id ? '✏️ Modifica impegno' : '📌 Nuovo impegno'}<button class="icon-btn x" onclick="chiudiFinestra()">✕</button></h3>
+    ${volta ? `<button class="btn small fatto" onclick="fattoDaScheda('${id}','${volta}',${!fattoIl(o, volta)})">${fattoIl(o, volta) ? '↩️ Annulla “Fatto”' : '☐ Fatto'}${ripeteImp(o) ? ' · solo ' + fData(volta, true) : ''}</button>` : ''}
     <label class="f">Cosa c'è?</label>
     <input class="in" id="iTitolo" value="${esc(o.titolo)}" placeholder="Es. Pediatra, colloqui scuola, calcetto…">
     <label class="f">Tipo</label>
@@ -971,6 +1055,7 @@ function apriImpegno(id, data) {
       <button class="btn teal" id="iSalva" onclick="salvaImpegno('${id || ''}')">💾 Salva</button>
     </div>`);
 }
+function fattoDaScheda(id, giorno, fatto) { chiudiFinestra(); segnaFatto(id, giorno, fatto); }
 function salvaImpegno(id) {
   const o = id ? Object.assign({}, S.impegni.find(x => x.id === id)) : {};
   o.titolo = $('#iTitolo').value.trim();
@@ -993,7 +1078,7 @@ function salvaImpegno(id) {
     const i = S.impegni.findIndex(x => x.id === r.obj.id);
     if (i >= 0) S.impegni[i] = r.obj; else S.impegni.push(r.obj);
     chiudiFinestra(); render();
-    toast(r.avviso || 'Segnato! ✅ È anche nel calendario 📅', r.avviso ? 6000 : 2800);
+    toast(r.avviso || (r.obj.eventi === '' && !DEMO ? 'Salvato ✅ È già fatto, quindi non è nel calendario' : 'Segnato! ✅ È anche nel calendario 📅'), r.avviso ? 6000 : 2800);
   }).catch(e => { btn.disabled = false; btn.textContent = '💾 Salva'; errore(e); });
 }
 function eliminaImpegno(id) {
@@ -1853,7 +1938,7 @@ function rigaPagamento(p) {
       <div class="s">${esc([p.periodo, chi ? chi.nome : '', p.metodo].filter(Boolean).join(' · ') || c[0])}${nf ? ' · 📎 ' + nf : ''}</div>
       <div style="margin-top:4px"><span class="badge ${st.cls}" style="white-space:normal;display:inline-block;max-width:100%">${st.txt}</span></div></div>
     <div class="dx"><div class="importo">${numero(p.importo) ? euro(p.importo) : ''}</div>
-      ${p.pagata !== 'si' ? `<button class="btn sec small" style="border:2px solid #12b5a5;color:#0b8a7e;background:#fff;white-space:nowrap" onclick="event.stopPropagation();segnaPagata('${p.id}')" title="Tocca quando l'hai pagata">Segna pagata</button>` : ''}</div>
+      ${p.pagata !== 'si' ? `${tastoPagata(p.id)}` : ''}</div>
   </div>`;
 }
 
@@ -2018,10 +2103,12 @@ function salvaPagamento() {
 }
 
 function segnaPagata(id) {
+  if (IN_CORSO.has('pag' + id)) return;
+  IN_CORSO.add('pag' + id);
   const p = Object.assign({}, S.pagamenti.find(x => x.id === id));
   p.pagata = 'si'; p.dataPagamento = oggi();
   toast('Segno come pagata… ⏳', 20000);
-  registraPagamento(p, false).then(msg => { render(); toast(msg || 'Pagata ✅ Tolto l\'avviso dal calendario', 4000); }).catch(errore);
+  registraPagamento(p, false).then(msg => { render(); toast(msg || 'Pagata ✅ Tolto l\'avviso dal calendario', 4000); }).catch(errore).finally(() => IN_CORSO.delete('pag' + id));
 }
 
 function eliminaPagamento(id) {
@@ -2174,6 +2261,7 @@ const PROVA = (() => {
     condividiCon: id => { const p = db.Persone.find(x => x.id === id); p.accesso = 'si'; salvaDb(); return { obj: p, avvisi: [] }; },
     togliCondivisione: id => { const p = db.Persone.find(x => x.id === id); p.accesso = ''; salvaDb(); return { obj: p, avvisi: [] }; },
     salva: (tipo, o) => { if (!o.id) o.id = Math.random().toString(16).slice(2, 10); if (tipo === 'Spesa' && !o.aggiuntoDa) o.aggiuntoDa = db.io.nome; const l = db[tipo], i = l.findIndex(x => x.id === o.id); if (i >= 0) l[i] = o; else l.push(o); salvaDb(); return { obj: o, avviso: '' }; },
+    segnaFatto: (id, giorno, fatto) => { const o = db.Impegni.find(x => x.id === id), f = fatteDi(o).filter(x => x !== giorno); if (fatto) f.push(giorno); o.fatte = f.sort().join(','); salvaDb(); return { obj: o, avviso: '' }; },
     elimina: (tipo, id) => { db[tipo] = db[tipo].filter(x => x.id !== id); salvaDb(); return true; },
     caricaFile: (p, nome, mime) => ({ id: 'f' + Date.now(), nome, mime, url: '#' }),
     copiaFileDrive: (id) => ({ id: 'f' + Date.now(), nome: 'copia.pdf', mime: 'application/pdf', url: '#' }),

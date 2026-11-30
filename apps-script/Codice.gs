@@ -17,7 +17,7 @@ var CAMPI = {
   Persone:   ['id', 'nome', 'relazione', 'nascita', 'colore', 'emoji', 'note', 'cognome', 'altriNomi', 'codiceFiscale', 'email', 'accesso'],
   Documenti: ['id', 'personaId', 'tipo', 'numero', 'rilascio', 'scadenza', 'preavviso', 'note', 'files', 'eventi', 'aggiornato'],
   Ignorati:  ['id', 'nome'],
-  Impegni:   ['id', 'titolo', 'categoria', 'data', 'oraInizio', 'oraFine', 'tuttoIlGiorno', 'persone', 'luogo', 'note', 'ripeti', 'ripetiFino', 'promemoria', 'eventi', 'aggiornato'],
+  Impegni:   ['id', 'titolo', 'categoria', 'data', 'oraInizio', 'oraFine', 'tuttoIlGiorno', 'persone', 'luogo', 'note', 'ripeti', 'ripetiFino', 'promemoria', 'eventi', 'aggiornato', 'fatte'], // i campi nuovi sempre in fondo; fatte = giorni gia' fatti (AAAA-MM-GG,...)
   Spesa:     ['id', 'nome', 'quantita', 'reparto', 'preso', 'aggiuntoDa', 'aggiornato'],
   Progetti:  ['id', 'titolo', 'descrizione', 'categoria', 'priorita', 'stato', 'costo', 'messoDaParte', 'dataObiettivo', 'persone', 'passi', 'note', 'eventi', 'aggiornato'],
   Numeri:    ['id', 'nome', 'categoria', 'telefono', 'telefono2', 'email', 'indirizzo', 'note', 'preferito'],
@@ -378,10 +378,17 @@ function salva(tipo, obj) {
     }
     if (CON_CALENDARIO[tipo]) {
       var vecchio = leggi_(tipo).filter(function (x) { return x.id === obj.id; })[0];
-      if (vecchio) cancellaEventi_(vecchio.eventi);
-      obj.eventi = '';
-      try { obj.eventi = creaEventi_(tipo, obj); }
-      catch (e) { avviso = 'Salvato, ma il calendario non ha risposto: ' + e.message; }
+      // i giorni "fatti" li cambia solo segnaFatto: chi salva potrebbe avere dati vecchi sullo schermo
+      if (tipo === 'Impegni') obj.fatte = vecchio ? vecchio.fatte : '';
+      if (tipo === 'Pagamenti' && obj.pagata === 'si' && vecchio && !calRaggiungibile_(vecchio.eventi)) {
+        obj.eventi = vecchio.eventi; // lo tengo, cosi' al prossimo salvataggio riprovo a toglierlo
+        avviso = 'Segnata come pagata, ma il calendario non si apre: l\'avviso non l\'ho tolto.';
+      } else {
+        if (vecchio) cancellaEventi_(vecchio.eventi);
+        obj.eventi = '';
+        try { obj.eventi = creaEventi_(tipo, obj); }
+        catch (e) { avviso = 'Salvato, ma il calendario non ha risposto: ' + e.message; }
+      }
       obj.aggiornato = new Date().toISOString();
     }
     scrivi_(tipo, obj);
@@ -389,6 +396,95 @@ function salva(tipo, obj) {
     lock.releaseLock();
   }
   return { obj: obj, avviso: avviso };
+}
+
+/* ---------------- Impegni fatti ---------------- */
+
+function fatte_(o) { return String(o.fatte || '').split(',').filter(String); }
+function siRipete_(o) { return !!o.ripeti && o.ripeti !== 'no'; }
+
+/** La volta dopo di un impegno che si ripete (i mesi senza quel giorno si saltano, come fa Google). */
+function voltaDopo_(giorno, ripeti) {
+  var d = dataDa_(giorno), y = d.getFullYear(), m = d.getMonth(), g = d.getDate(), n;
+  if (ripeti === 'settimanale') n = new Date(y, m, g + 7);
+  else {
+    do {
+      m += ripeti === 'mensile' ? 1 : 12;
+      n = new Date(y, m, g);
+    } while (n.getDate() !== g);
+  }
+  return isoDa_(n);
+}
+function isoDa_(d) {
+  return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+}
+
+/** Vero se l'impegno cade davvero in quel giorno. */
+function cadeIl_(o, giorno) {
+  if (!siRipete_(o)) return giorno === o.data;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(o.data) || (o.ripetiFino && giorno > o.ripetiFino)) return false;
+  var g = o.data;
+  while (g < giorno) g = voltaDopo_(g, o.ripeti);
+  return g === giorno;
+}
+
+/** Primo giorno ancora da fare ('' se sono tutti fatti). */
+function primaDaFare_(o) {
+  var fatte = fatte_(o), g = o.data;
+  if (!siRipete_(o)) return fatte.indexOf(g) >= 0 ? '' : g;
+  while (fatte.indexOf(g) >= 0) g = voltaDopo_(g, o.ripeti);
+  return o.ripetiFino && g > o.ripetiFino ? '' : g;
+}
+
+function calRaggiungibile_(eventi) {
+  return String(eventi || '').split(',').filter(String).every(function (coppia) { return !!apriCal_(coppia.split('::')[0]); });
+}
+
+/** Toglie dal calendario SOLO i giorni indicati di un impegno che si ripete. Restituisce quanti ne ha tolti. */
+function togliVolte_(evento, giorni) {
+  if (!evento || !giorni.length) return 0;
+  var parti = evento.split('::'), cal = apriCal_(parti[0]);
+  if (!cal) return 0;
+  var ordinati = giorni.slice().sort(), tz = Session.getScriptTimeZone(), n = 0;
+  cal.getEvents(dataDa_(ordinati[0]), dataDa_(ordinati[ordinati.length - 1], '23:59')).forEach(function (ev) {
+    if (ev.getId() !== parti[1]) return;
+    if (giorni.indexOf(Utilities.formatDate(ev.getStartTime(), tz, 'yyyy-MM-dd')) < 0) return;
+    ev.deleteEvent();
+    n++;
+  });
+  return n;
+}
+
+/**
+ * Segna un impegno come fatto in quel giorno (o di nuovo da fare) e sistema il calendario.
+ * Se l'impegno si ripete riguarda solo quel giorno: le altre volte restano.
+ */
+function segnaFatto(id, giorno, fatto) {
+  controllo_();
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var o = leggi_('Impegni').filter(function (x) { return x.id === id; })[0];
+    if (!o) throw new Error('Questo impegno non c\'è più: premi 🔄 per aggiornare.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(giorno)) || !cadeIl_(o, giorno)) throw new Error('L\'impegno è stato spostato: premi 🔄 per aggiornare.');
+    var fatte = fatte_(o), avviso = '';
+    if ((fatte.indexOf(giorno) >= 0) === !!fatto) return { obj: o, avviso: '' };
+    o.fatte = (fatto ? fatte.concat(giorno) : fatte.filter(function (g) { return g !== giorno; })).sort().join(',');
+    try {
+      if (!calRaggiungibile_(o.eventi)) throw new Error('non riesco ad aprirlo');
+      var tolto = fatto && siRipete_(o) && primaDaFare_(o) && togliVolte_(o.eventi, [giorno]);
+      if (!tolto) {
+        cancellaEventi_(o.eventi);
+        o.eventi = '';
+        o.eventi = creaEventi_('Impegni', o);
+      }
+    } catch (e) { avviso = 'Segnato, ma il calendario non ha risposto: ' + e.message; }
+    o.aggiornato = new Date().toISOString();
+    scrivi_('Impegni', o);
+    return { obj: o, avviso: avviso };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function elimina(tipo, id) {
@@ -758,6 +854,9 @@ var EMOJI_CATEGORIA = {
 
 function eventiImpegno_(o) {
   if (!o.data) return '';
+  // i giorni gia' fatti non vanno nel calendario: parto dal primo ancora da fare
+  var giorno = primaDaFare_(o);
+  if (!giorno) return '';
   var cal = calendario_();
   var persone = String(o.persone || '').split(',').filter(String).map(nomePersona_).filter(String);
   var titolo = (EMOJI_CATEGORIA[o.categoria] || '📌') + ' ' + o.titolo + (persone.length ? ' – ' + persone.join(', ') : '');
@@ -766,10 +865,10 @@ function eventiImpegno_(o) {
     location: o.luogo || ''
   };
   var tuttoGiorno = o.tuttoIlGiorno === 'si' || !o.oraInizio;
-  var inizio = dataDa_(o.data, tuttoGiorno ? '' : o.oraInizio);
+  var inizio = dataDa_(giorno, tuttoGiorno ? '' : o.oraInizio);
   var fine;
   if (!tuttoGiorno) {
-    fine = o.oraFine ? dataDa_(o.data, o.oraFine) : new Date(inizio.getTime() + 60 * 60 * 1000);
+    fine = o.oraFine ? dataDa_(giorno, o.oraFine) : new Date(inizio.getTime() + 60 * 60 * 1000);
     if (fine <= inizio) fine = new Date(inizio.getTime() + 60 * 60 * 1000);
   }
 
@@ -790,7 +889,12 @@ function eventiImpegno_(o) {
   ev.removeAllReminders();
   var minuti = parseInt(o.promemoria, 10);
   if (minuti > 0) ev.addPopupReminder(Math.min(minuti, 40320));
-  return cal.getId() + '::' + ev.getId();
+  var evento = cal.getId() + '::' + ev.getId();
+  if (siRipete_(o)) {
+    // se qui qualcosa va storto tengo comunque il collegamento alla serie appena creata
+    try { togliVolte_(evento, fatte_(o).filter(function (g) { return g > giorno; })); } catch (e) {}
+  }
+  return evento;
 }
 
 function euro_(n) {
@@ -871,7 +975,7 @@ function controlloGiornaliero() {
   var domani = new Date(oggi); domani.setDate(domani.getDate() + 1);
   var sDomani = Utilities.formatDate(domani, tz, 'yyyy-MM-dd');
   leggi_('Impegni').forEach(function (o) {
-    if (o.data === sDomani) righe.push('📌 Domani: ' + o.titolo + (o.oraInizio ? ' alle ' + o.oraInizio : ''));
+    if (o.data === sDomani && fatte_(o).indexOf(sDomani) < 0) righe.push('📌 Domani: ' + o.titolo + (o.oraInizio ? ' alle ' + o.oraInizio : ''));
   });
   leggi_('Pagamenti').forEach(function (p) {
     if (!p.scadenza || p.pagata === 'si') return;
