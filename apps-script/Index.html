@@ -63,6 +63,12 @@ h2{font-size:19px;margin:22px 0 10px;font-weight:800}
 .b-teal{background:var(--accent-soft);color:var(--accent)}
 .empty{text-align:center;color:var(--muted);padding:18px 8px}
 .empty b{display:block;font-size:34px;margin-bottom:6px}
+.ogrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.ogc{background:var(--card);border-radius:16px;overflow:hidden;box-shadow:0 4px 14px rgba(120,70,40,.12);cursor:pointer}
+.ogc img,.ogc .ph{width:100%;height:110px;object-fit:cover;display:flex;align-items:center;justify-content:center;font-size:38px;background:var(--primary-soft)}
+.ogc .t{padding:8px;font-size:13px;color:var(--muted)}.ogc .t b{display:block;font-size:14px;color:var(--ink)}
+.chip{display:inline-block;background:var(--primary-soft);border-radius:10px;padding:1px 8px;font-size:11px;margin:3px 3px 0 0;font-weight:700}
+.chip.rosso{background:#fde2e1;color:#b42318}
 .spadd{display:flex;gap:8px;align-items:center}
 .spadd .in{flex:1;min-width:0}
 .spadd .qta{flex:0 0 96px}
@@ -275,6 +281,7 @@ registra('pagina caricata');
   <button data-v="doc" onclick="vai('doc')"><b>📂</b>Documenti</button>
   <button data-v="pag" onclick="vai('pag')"><b>💶</b>Bollette</button>
   <button data-v="spesa" onclick="vai('spesa')"><b>🛒</b>Spesa</button>
+  <button data-v="ogg" onclick="vai('ogg')"><b>📦</b>Oggetti</button>
 </nav>
 <div id="toast"></div>
 <input type="file" id="inFoto" accept="image/*" capture="environment" hidden>
@@ -392,7 +399,7 @@ function statoScadenza(d) {
 function carica() {
   return api('getTutto').then(r => {
     S.persone = r.persone; S.documenti = r.documenti; S.impegni = r.impegni; S.ignorati = r.ignorati || [];
-    S.spesa = r.spesa || []; S.pagamenti = r.pagamenti || [];
+    S.spesa = r.spesa || []; S.pagamenti = r.pagamenti || []; S.oggetti = r.oggetti || [];
     S.imp = r.impostazioni; S.link = r.link || {}; S.io = r.io || S.io;
     $('#caricamento').style.display = 'none';
     render();
@@ -412,7 +419,7 @@ const SCHEDA_DI = { cerca: 'doc', importa: 'doc', fam: '' };
 function render() {
   const scheda = SCHEDA_DI[S.vista] || S.vista;
   document.querySelectorAll('nav.tabs button').forEach(b => b.classList.toggle('on', b.dataset.v === scheda));
-  $('#fab').style.display = ['cerca', 'spesa', 'importa'].includes(S.vista) ? 'none' : 'block';
+  $('#fab').style.display = ['cerca', 'spesa', 'importa', 'ogg'].includes(S.vista) ? 'none' : 'block';
   const m = $('#main');
   let h = DEMO ? '<div class="demo">🧪 <b>Modalità prova</b>: i dati restano solo in questo browser. Quando l\'app sarà su Google, tutto andrà nel tuo Drive e nel calendario.</div>' : '';
   if (S.vista === 'home') h += vistaHome();
@@ -421,6 +428,7 @@ function render() {
   if (S.vista === 'fam') h += vistaFamiglia();
   if (S.vista === 'cerca') h += vistaCerca();
   if (S.vista === 'spesa') h += vistaSpesa();
+  if (S.vista === 'ogg') h += vistaOggetti();
   if (S.vista === 'pag') h += vistaPagamenti();
   if (S.vista === 'importa') h += vistaImporta();
   m.innerHTML = h;
@@ -1864,6 +1872,194 @@ function eliminaVoceSpesa(id) {
 }
 
 /* =========================================================
+   Oggetti di casa (catalogo con foto, ricerca e "ce l'ho gia'?")
+   ========================================================= */
+S.oggetti = []; S.ogQ = ''; S.ogF = '';
+let O = null; // oggetto in modifica: { o, foto:[], mini, ai, nuovi:[] }
+const FUNZ = [['si', '✅ Funziona'], ['no', '❌ Non funziona'], ['rip', '🔧 Da riparare']];
+const ogTesto = o => norm([o.nome, o.categoria, o.luogo, o.tags, o.note].join(' '));
+const inSpesa = nome => S.spesa.some(x => x.preso !== 'si' && norm(x.nome) === norm(nome));
+function ogFiltrati() {
+  const q = norm(S.ogQ).split(/\s+/).filter(Boolean);
+  let l = S.oggetti.filter(o => q.every(w => ogTesto(o).includes(w)));
+  if (S.ogF === 'guasti') l = l.filter(o => o.funziona === 'no' || o.funziona === 'rip');
+  if (S.ogF === 'spesa') l = l.filter(o => inSpesa(o.nome));
+  if (S.ogF === 'dacomp') l = l.filter(senzaNome);
+  return l.sort((a, b) => a.nome.localeCompare(b.nome));
+}
+function ogRisultati() {
+  const l = ogFiltrati(), q = S.ogQ.trim();
+  let h = `<div class="mini" style="margin:6px 2px">${l.length} di ${S.oggetti.length} oggetti</div>`;
+  if (!l.length && q) h += `<div class="card"><div class="empty"><b>🤷</b>Non risulta niente per “${esc(q)}”.<br>Se ti serve, puoi comprarlo senza paura di averlo già.</div>
+    <div class="azioni"><button class="btn sec" onclick="ogInSpesa('${esc(q).replace(/'/g, '')}')">🛒 Metti “${esc(q)}” in spesa</button></div></div>`;
+  else if (!l.length && S.ogF === 'dacomp') h += `<div class="card"><div class="empty"><b>👍</b>Niente da completare: tutti gli oggetti hanno un nome.</div></div>`;
+  else if (!l.length) h += `<div class="card"><div class="empty"><b>📦</b>Ancora vuoto. Premi “Nuovo oggetto” e fai una foto a ciò che hai in casa.</div></div>`;
+  else h += `<div class="ogrid">${l.map(o => `<div class="ogc" onclick="apriOggetto('${o.id}')">
+      ${o.mini ? `<img src="data:image/jpeg;base64,${o.mini}" alt="">` : '<div class="ph">📦</div>'}
+      <div class="t"><b>${esc(o.nome || 'Senza nome')}</b>${esc(o.luogo || o.categoria || '')}
+      <div>${senzaNome(o) ? '<span class="chip">📝 da completare</span>' : ''}${o.quantita && o.quantita !== '1' ? `<span class="chip">x${esc(o.quantita)}</span>` : ''}${o.funziona === 'no' ? '<span class="chip rosso">non funziona</span>' : o.funziona === 'rip' ? '<span class="chip rosso">da riparare</span>' : ''}${inSpesa(o.nome) ? '<span class="chip">🛒 in spesa</span>' : ''}</div></div></div>`).join('')}</div>`;
+  return h;
+}
+function vistaOggetti() {
+  const cats = [...new Set(S.oggetti.map(o => o.categoria).filter(Boolean))].sort();
+  let h = `<div class="calhead"><h2>📦 Cosa ho in casa</h2></div>
+    <div class="spadd"><input class="in" id="ogQ" placeholder="🔍 Cerca: ce l'ho già?" value="${esc(S.ogQ)}" oninput="S.ogQ=this.value;ogAggiorna()" autocomplete="off">
+    <button class="btn" onclick="apriOggetto()">➕</button></div>
+    <div class="pick" style="margin:8px 0">${[['', 'Tutti'], ['guasti', '🔧 Guasti'], ['spesa', '🛒 In spesa']].map(f => `<button type="button" class="${S.ogF === f[0] ? 'on' : ''}" onclick="S.ogF='${f[0]}';render()">${f[1]}</button>`).join('')}</div>
+    <div id="ogVel">${ogBarraVeloce()}</div>
+    <div id="ogRis">${ogRisultati()}</div>`;
+  return h;
+}
+function ogAggiorna() { const b = $('#ogRis'); if (b) b.innerHTML = ogRisultati(); }
+
+/* ---- Aggiunta veloce: una foto = un oggetto salvato subito senza nome; il nome si mette dopo, da "Da completare" ---- */
+const senzaNome = o => !String(o.nome || '').trim();
+let VEL = []; // foto di questa sessione: { file, o, foto, mini, stato: attesa / invio / ok / errore }
+let velOccupata = false;
+function ogBarraVeloce() {
+  const n = S.oggetti.filter(senzaNome).length, inCorso = VEL.filter(v => v.stato !== 'ok').length;
+  return `<div class="pick" style="margin:8px 0"><button type="button" onclick="apriVeloce()">⚡ Aggiunta veloce${inCorso ? ` (${inCorso} da salvare)` : ''}</button>
+    <button type="button" class="${S.ogF === 'dacomp' ? 'on' : ''}" onclick="S.ogF=S.ogF==='dacomp'?'':'dacomp';render()">📝 Da completare${n ? ` (${n})` : ''}</button></div>`;
+}
+function apriVeloce() {
+  if (VEL.every(v => v.stato === 'ok')) VEL = [];
+  apriFinestra(`<h3>⚡ Aggiunta veloce<button class="icon-btn x" onclick="chiudiFinestra()">✕</button></h3>
+    <p class="mini">Una foto per ogni oggetto: la salvo subito e passi al prossimo. I nomi li metti dopo, da “📝 Da completare”.</p>
+    <div class="azioni" style="justify-content:flex-start"><button class="btn" onclick="velScegli(true)">📷 Scatta</button><button class="btn sec" onclick="velScegli(false)">🖼️ Galleria</button></div>
+    <div id="velStato"></div>
+    <div class="azioni"><button class="btn sec" onclick="chiudiFinestra()">Ho finito</button></div>`);
+  velDisegna();
+}
+function velScegli(camera) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
+  if (camera) i.capture = 'environment'; else i.multiple = true;
+  i.onchange = () => velAggiungi([...i.files]); i.click();
+}
+function velAggiungi(files) {
+  const foto = files.filter(f => f.type.startsWith('image/'));
+  if (foto.length < files.length) toast('Prendo solo le foto 🙂');
+  // l'id lo scelgo qui: se riprovo dopo un errore, lo stesso oggetto non viene salvato due volte
+  foto.forEach(file => VEL.push({ file, foto: null, mini: '', stato: 'attesa', id: [...crypto.getRandomValues(new Uint8Array(4))].map(b => b.toString(16).padStart(2, '0')).join('') }));
+  velDisegna(); velInvia();
+}
+// Una foto alla volta, in ordine: intanto si puo' scattare la prossima o chiudere la finestra
+async function velInvia() {
+  if (velOccupata) return;
+  velOccupata = true;
+  let v;
+  while ((v = VEL.find(x => x.stato === 'attesa'))) {
+    v.stato = 'invio'; velDisegna();
+    try {
+      if (!v.foto) {
+        const p = await preparaFile(v.file);
+        v.mini = await ogRimpicciolisci(p.base64, 220, 0.6); velDisegna();
+        v.foto = await api('caricaFile', 'Inventario', 'Oggetto - senza nome - ' + p.nome, p.mime, p.base64);
+      }
+      const r = await api('salva', 'Oggetti', { id: v.id, nome: '', categoria: '', luogo: '', quantita: '1', funziona: 'si', tags: '', note: '', foto: JSON.stringify([v.foto]), mini: v.mini });
+      const i = S.oggetti.findIndex(x => x.id === r.obj.id); if (i >= 0) S.oggetti[i] = r.obj; else S.oggetti.push(r.obj);
+      v.stato = 'ok'; v.file = null;
+    } catch (e) { v.stato = 'errore'; errore(e); }
+    velDisegna();
+  }
+  velOccupata = false;
+}
+function velRiprova() { VEL.forEach(v => { if (v.stato === 'errore') v.stato = 'attesa'; }); velDisegna(); velInvia(); }
+function velDisegna() {
+  const barra = $('#ogVel'); if (barra) { barra.innerHTML = ogBarraVeloce(); ogAggiorna(); }
+  const b = $('#velStato'); if (!b) return;
+  const n = s => VEL.filter(v => v.stato === s).length, ok = n('ok'), ko = n('errore'), corso = n('attesa') + n('invio');
+  b.innerHTML = !VEL.length ? '' : `<div style="margin:10px 0"><b>${ok === 1 ? '1 salvata' : ok + ' salvate'}</b>${corso ? ` · ⏳ ${corso} in corso (non chiudere l'app)` : ''}${ko ? ` · ❌ ${ko} non ${ko === 1 ? 'salvata' : 'salvate'} <button class="btn sec" onclick="velRiprova()">🔄 Riprova</button>` : ''}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">${VEL.map(v => `<div style="position:relative;width:64px;height:64px;border-radius:10px;overflow:hidden;background:var(--primary-soft)">${v.mini ? `<img src="data:image/jpeg;base64,${v.mini}" alt="" style="width:100%;height:100%;object-fit:cover">` : ''}<span style="position:absolute;right:3px;bottom:1px">${v.stato === 'ok' ? '✅' : v.stato === 'errore' ? '❌' : '⏳'}</span></div>`).reverse().join('')}</div>`;
+}
+window.addEventListener('beforeunload', e => { if (VEL.some(v => v.stato !== 'ok')) { e.preventDefault(); e.returnValue = ''; } });
+
+// rimpicciolisce una foto (base64 jpeg) per la miniatura
+function ogRimpicciolisci(base64, max, q) {
+  return new Promise(ok => {
+    const img = new Image();
+    img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      ok(c.toDataURL("image/jpeg", q).split(",")[1]); };
+    img.onerror = () => ok(""); img.src = "data:image/jpeg;base64," + base64;
+  });
+}
+function ogScegliFoto(camera, dopo) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*'; if (camera) i.capture = 'environment';
+  i.onchange = () => { if (i.files[0]) dopo(i.files[0]); }; i.click();
+}
+
+function apriOggetto(id) {
+  const x = id ? S.oggetti.find(v => v.id === id) : null;
+  const o = x ? Object.assign({}, x) : { nome: S.ogQ || '', categoria: '', luogo: '', quantita: '1', funziona: 'si', tags: '', note: '', foto: '[]', mini: '' };
+  O = { o, foto: JSON.parse(o.foto || '[]'), mini: o.mini || '', ai: '', nuovi: [] };
+  const cat = [...new Set(S.oggetti.map(v => v.categoria).filter(Boolean))].sort(), luo = [...new Set(S.oggetti.map(v => v.luogo).filter(Boolean))].sort();
+  apriFinestra(`<h3>${x ? (senzaNome(o) ? '📝 Dai un nome' : '✏️ ' + esc(o.nome)) : '📦 Nuovo oggetto'}<button class="icon-btn x" onclick="ogAnnulla()">✕</button></h3>
+    <div class="azioni" style="justify-content:flex-start"><button class="btn sec" onclick="ogScegliFoto(true,ogFoto)">📷 Scatta</button><button class="btn sec" onclick="ogScegliFoto(false,ogFoto)">🖼️ Galleria</button>
+</div>
+    <div id="ogFoto" style="margin:8px 0"></div>
+    <label class="f">Cos'è</label><input class="in" id="oNome" value="${esc(o.nome)}" placeholder="Es. Trapano a percussione">
+    <div class="two"><div><label class="f">Categoria</label><input class="in" id="oCat" list="oCats" value="${esc(o.categoria)}" placeholder="Es. Utensili"></div>
+    <div><label class="f">Dove sta</label><input class="in" id="oLuogo" list="oLuoghi" value="${esc(o.luogo)}" placeholder="Es. Garage, scaffale 2"></div></div>
+    <datalist id="oCats">${cat.map(c => `<option value="${esc(c)}">`).join('')}</datalist><datalist id="oLuoghi">${luo.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+    <div class="two"><div><label class="f">Quanti</label><input class="in" id="oQta" value="${esc(o.quantita)}"></div>
+    <div><label class="f">Parole chiave</label><input class="in" id="oTags" value="${esc(o.tags)}" placeholder="Per ritrovarlo"></div></div>
+    <label class="f">Funziona?</label>
+    <div class="pick" id="oFunz">${FUNZ.map(f => `<button type="button" class="${f[0] === (o.funziona || 'si') ? 'on' : ''}" data-id="${f[0]}" onclick="scegliUno(this)">${f[1]}</button>`).join('')}</div>
+    <label class="f">Note</label><textarea class="in" id="oNote" rows="2">${esc(o.note)}</textarea>
+    <div id="oDup" class="mini"></div>
+    <div class="azioni">
+      ${x ? '<button class="btn danger" onclick="ogElimina()">🗑️</button>' : ''}
+      <button class="btn sec" onclick="ogSpesaForm()">🛒 Da comprare</button>
+      <button class="btn" onclick="ogSalva()">💾 Salva</button>
+    </div>`);
+  ogDisegna();
+  if (!x) $('#oNome').oninput = () => { const n = norm($('#oNome').value); if (n.length < 3) { $('#oDup').innerHTML = ''; return; }
+    const d = S.oggetti.filter(v => ogTesto(v).includes(n)).slice(0, 3);
+    $('#oDup').innerHTML = d.length ? '⚠️ Hai già qualcosa di simile: ' + d.map(v => `<b>${esc(v.nome)}</b> (${esc(v.luogo || '?')})`).join(', ') : ''; };
+}
+function ogDisegna() {
+  const b = $('#ogFoto'); if (!b) return;
+  b.innerHTML = O.mini ? `<img src="data:image/jpeg;base64,${O.mini}" style="height:110px;border-radius:12px"> <span class="mini">${O.foto.length} foto</span>` : '<div class="mini">Nessuna foto: scattane una per ricordarti com\'è.</div>';
+}
+async function ogFoto(file) {
+  try {
+    toast('Carico la foto… ⏳', 60000);
+    const p = await preparaFile(file);
+    O.mini = await ogRimpicciolisci(p.base64, 220, 0.6);
+    const nome = 'Oggetto - ' + (($('#oNome').value || 'senza nome').trim()) + ' - ' + p.nome;
+    const r = await api('caricaFile', 'Inventario', nome, p.mime, p.base64);
+    O.foto.push(r); O.nuovi.push(r.id); ogDisegna(); toast('Foto caricata 👍');
+  } catch (e) { errore(e); }
+}
+function ogLeggiForm() {
+  const o = Object.assign({}, O.o);
+  o.nome = $('#oNome').value.trim(); o.categoria = $('#oCat').value.trim(); o.luogo = $('#oLuogo').value.trim();
+  o.quantita = $('#oQta').value.trim() || '1'; o.tags = $('#oTags').value.trim(); o.note = $('#oNote').value.trim();
+  o.funziona = personaScelta('oFunz') || 'si'; o.foto = JSON.stringify(O.foto); o.mini = O.mini;
+  return o;
+}
+function ogSalva(dopo) {
+  const o = ogLeggiForm(); if (!o.nome) return toast('Scrivi cos\'è 🙂');
+  api('salva', 'Oggetti', o).then(r => {
+    const i = S.oggetti.findIndex(v => v.id === r.obj.id); if (i >= 0) S.oggetti[i] = r.obj; else S.oggetti.push(r.obj);
+    O = null; chiudiFinestra(); render(); toast('Salvato 📦'); if (dopo) dopo(r.obj);
+  }).catch(errore);
+}
+function ogAnnulla() { if (O) O.nuovi.forEach(id => api('cestinaFile', id).catch(() => {})); O = null; chiudiFinestra(); }
+async function ogElimina() {
+  if (!(await chiedi('Togliere questo oggetto?', 'Sparisce dall\'elenco insieme alle sue foto.'))) return;
+  const id = O.o.id; S.oggetti = S.oggetti.filter(v => v.id !== id); O = null; chiudiFinestra(); render();
+  api('elimina', 'Oggetti', id).catch(errore);
+}
+function ogSpesaForm() { const nome = $('#oNome').value.trim(); if (!nome) return toast('Scrivi cos\'è 🙂'); ogInSpesa(nome); }
+// Mette il nome nella lista della spesa condivisa (la stessa della scheda Spesa)
+function ogInSpesa(nome) {
+  if (inSpesa(nome)) return toast('È già nella lista della spesa 🛒');
+  const o = { nome, quantita: '', reparto: indovinaReparto(nome), preso: '' };
+  api('salva', 'Spesa', o).then(r => { S.spesa.push(r.obj); if (O) ogAggiorna(); else render(); toast('“' + nome + '” è nella lista della spesa 🛒'); }).catch(errore);
+}
+
+/* =========================================================
    Bollette e pagamenti
    ========================================================= */
 const CAT_PAG = [
@@ -2251,11 +2447,11 @@ const PROVA = (() => {
       io: { email: 'mario@esempio.it', nome: 'Mario', proprietario: true, emailAttiva: false }
     };
   }
-  ['Spesa', 'Pagamenti'].forEach(k => { if (!db[k]) db[k] = []; });
+  ['Spesa', 'Pagamenti', 'Oggetti'].forEach(k => { if (!db[k]) db[k] = []; });
   if (!db.io) db.io = { email: 'mario@esempio.it', nome: 'Mario', proprietario: true, emailAttiva: false };
   const salvaDb = () => { try { localStorage.setItem(K, JSON.stringify(db)); } catch (e) {} };
   return {
-    getTutto: () => ({ persone: db.Persone, documenti: db.Documenti, impegni: db.Impegni, spesa: db.Spesa, pagamenti: db.Pagamenti, ignorati: db.Ignorati.map(x => x.id), impostazioni: db.imp, link: {}, io: db.io }),
+    getTutto: () => ({ persone: db.Persone, documenti: db.Documenti, impegni: db.Impegni, spesa: db.Spesa, oggetti: db.Oggetti, pagamenti: db.Pagamenti, ignorati: db.Ignorati.map(x => x.id), impostazioni: db.imp, link: {}, io: db.io }),
     leggiSezione: tipo => db[tipo],
     svuotaPresi: () => { db.Spesa = db.Spesa.filter(x => x.preso !== 'si'); salvaDb(); return db.Spesa; },
     condividiCon: id => { const p = db.Persone.find(x => x.id === id); p.accesso = 'si'; salvaDb(); return { obj: p, avvisi: [] }; },

@@ -567,6 +567,16 @@ fetch('../apps-script/Codice.gs').then(r => r.text()).then(codice => {
     vero(!salva('Pagamenti', rb.obj).obj.eventi && !c.eventi[b.eventi.split('::')[1]], 'al secondo tentativo non lo toglie');
     elimina('Impegni', o.id); elimina('Pagamenti', b.id);
   });
+  prova('Oggetti: aggiunta veloce senza nome, riprovare non crea doppioni, il nome si mette dopo', () => {
+    const o = { id: 'abcd1234', nome: '', quantita: '1', funziona: 'si', foto: '[]', mini: 'xx' };
+    salva('Oggetti', Object.assign({}, o)); salva('Oggetti', Object.assign({}, o));
+    let l = leggiSezione('Oggetti').filter(x => x.id === o.id);
+    vero(l.length === 1 && l[0].nome === '' && l[0].mini === 'xx', JSON.stringify(l));
+    salva('Oggetti', Object.assign({}, l[0], { nome: 'Trapano' }));
+    l = leggiSezione('Oggetti').filter(x => x.id === o.id);
+    vero(l.length === 1 && l[0].nome === 'Trapano', JSON.stringify(l));
+    elimina('Oggetti', o.id);
+  });
   prova('Cambio calendario (principale) e tutto viene spostato', () => {
     const r = salvaImpostazioni({ calendario: 'principale' });
     vero(r.spostati > 0, 'spostati: ' + r.spostati);
