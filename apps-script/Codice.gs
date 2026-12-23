@@ -20,6 +20,7 @@ var CAMPI = {
   Impegni:   ['id', 'titolo', 'categoria', 'data', 'oraInizio', 'oraFine', 'tuttoIlGiorno', 'persone', 'luogo', 'note', 'ripeti', 'ripetiFino', 'promemoria', 'eventi', 'aggiornato', 'fatte'], // i campi nuovi sempre in fondo; fatte = giorni gia' fatti (AAAA-MM-GG,...)
   Spesa:     ['id', 'nome', 'quantita', 'reparto', 'preso', 'aggiuntoDa', 'aggiornato'],
   Progetti:  ['id', 'titolo', 'descrizione', 'categoria', 'priorita', 'stato', 'costo', 'messoDaParte', 'dataObiettivo', 'persone', 'passi', 'note', 'eventi', 'aggiornato'],
+  Oggetti:   ['id', 'nome', 'categoria', 'luogo', 'quantita', 'funziona', 'tags', 'note', 'foto', 'mini', 'aggiornato'], // funziona: si / no / rip (da riparare); foto = file nella cartella Drive; mini = miniatura piccola per la griglia
   Numeri:    ['id', 'nome', 'categoria', 'telefono', 'telefono2', 'email', 'indirizzo', 'note', 'preferito'],
   Pagamenti: ['id', 'titolo', 'categoria', 'importo', 'scadenza', 'pagata', 'dataPagamento', 'metodo', 'periodo', 'personaId', 'ripeti', 'files', 'note', 'eventi', 'aggiornato']
 };
@@ -320,6 +321,7 @@ function getTutto() {
     documenti: leggi_('Documenti'),
     impegni: leggi_('Impegni'),
     spesa: leggi_('Spesa'),
+    oggetti: leggi_('Oggetti'),
     progetti: leggi_('Progetti'),
     numeri: leggi_('Numeri'),
     pagamenti: leggi_('Pagamenti'),
@@ -495,6 +497,9 @@ function elimina(tipo, id) {
   if (vecchio.eventi) cancellaEventi_(vecchio.eventi);
   if ((tipo === 'Documenti' || tipo === 'Pagamenti') && vecchio.files) {
     JSON.parse(vecchio.files || '[]').forEach(function (f) { cestinaFile(f.id); });
+  }
+  if (tipo === 'Oggetti' && vecchio.foto) {
+    JSON.parse(vecchio.foto || '[]').forEach(function (f) { cestinaFile(f.id); });
   }
   cancellaRiga_(tipo, id);
   return true;
