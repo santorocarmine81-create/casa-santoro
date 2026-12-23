@@ -106,6 +106,16 @@ Come per il gestionale Santalucia, c'è una chat apposita che legge i documenti 
    L'app crea le persone nuove, aggiorna i documenti che hanno una scadenza più recente, salta i doppioni,
    copia i file nella sua cartella e mette le scadenze nel calendario.
 
+## Dettare gli oggetti con il microfono
+
+1. Apri l'app **dall'icona Casa** (non dall'indirizzo di Google: lì il microfono è bloccato).
+2. Scheda **📦 Oggetti** → **🎤**. La prima volta Chrome chiede il microfono: premi **Consenti**.
+3. Di' tutto di fila: *"trapano, garage, due pezzi"*. L'app compila cos'è, dove sta e quanti.
+4. Controlla, correggi se serve e premi **💾 Salva**. Finché non premi Salva non viene registrato niente.
+
+È gratis: usa il riconoscimento vocale di Chrome, che manda la voce a Google per trasformarla in testo.
+Se il microfono non va, l'app lo dice e puoi scrivere a mano (o usare il microfono della tastiera).
+
 ## Il calendario
 
 - Scadenze, impegni e bollette da pagare finiscono nel calendario **🏠 Casa Santoro/Longobardi**,
