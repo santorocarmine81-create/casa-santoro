@@ -125,6 +125,40 @@
       }, 6000);
     }
 
+    // Microfono per l'app: Google non lo concede alle app Apps Script (stanno in una cornice senza
+    // quel permesso), quindi ascolta questa pagina e manda all'app solo il testo riconosciuto.
+    // Risponde solo a finestre di Google che stanno dentro la nostra cornice.
+    var ascolto = null; // { id, rec }
+    function dentroCornice(w) {
+      for (var i = 0; w && i < 6; i++) {
+        if (cornice && w === cornice.contentWindow) return true;
+        if (w === w.parent) return false;
+        w = w.parent;
+      }
+      return false;
+    }
+    window.addEventListener('message', function (e) {
+      var m = e.data;
+      if (!m || m.casa !== 'voce' || !/^https:\/\/[a-z0-9-]+\.googleusercontent\.com$/.test(e.origin) || !dentroCornice(e.source)) return;
+      if (m.fai === 'ferma') { if (ascolto && ascolto.id === m.id) ascolto.rec.stop(); return; }
+      if (m.fai !== 'avvia') return;
+      function di(cosa, valore) { e.source.postMessage({ casa: 'voce', id: m.id, cosa: cosa, valore: valore }, e.origin); }
+      var R = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!R) { di('errore', 'non-supportato'); di('fine'); return; }
+      if (ascolto) ascolto.rec.abort();
+      var rec = new R(), mio = ascolto = { id: m.id, rec: rec };
+      rec.lang = 'it-IT'; rec.interimResults = true; rec.continuous = false;
+      rec.onstart = function () { di('ascolto'); };
+      rec.onresult = function (ev) {
+        var tutti = Array.from(ev.results), finali = tutti.filter(function (x) { return x.isFinal; });
+        di('testo', finali.length ? finali[finali.length - 1][0].transcript : tutti.map(function (x) { return x[0].transcript; }).join(''));
+      };
+      rec.onerror = function (ev) { di('errore', ev.error); };
+      rec.onend = function () { if (ascolto === mio) ascolto = null; di('fine'); };
+      di('pronto');
+      try { rec.start(); } catch (err) { ascolto = null; di('errore', 'not-allowed'); di('fine'); }
+    });
+
     function nascondiBarra() { clearTimeout(timerBarra); document.getElementById('loginbar').style.display = 'none'; }
 
     function paginaIntera() {
