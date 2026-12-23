@@ -106,6 +106,13 @@ Come per il gestionale Santalucia, c'è una chat apposita che legge i documenti 
    L'app crea le persone nuove, aggiorna i documenti che hanno una scadenza più recente, salta i doppioni,
    copia i file nella sua cartella e mette le scadenze nel calendario.
 
+## Oggetti: aggiunta veloce
+
+1. **📦 Oggetti → ⚡ Aggiunta veloce → 📷 Scatta**: una foto per ogni oggetto, si salva da sola senza nome.
+   Con **🖼️ Galleria** puoi scegliere più foto insieme: ogni foto diventa un oggetto.
+2. Aspetta che le foto abbiano la spunta ✅ prima di chiudere l'app. Se una non parte, premi **🔄 Riprova**.
+3. Quando hai tempo, premi **📝 Da completare**: tocca una foto, scrivi cos'è e premi **Salva**.
+
 ## Il calendario
 
 - Scadenze, impegni e bollette da pagare finiscono nel calendario **🏠 Casa Santoro/Longobardi**,
