@@ -116,6 +116,13 @@ Come per il gestionale Santalucia, c'è una chat apposita che legge i documenti 
 È gratis: usa il riconoscimento vocale di Chrome, che manda la voce a Google per trasformarla in testo.
 Se il microfono non va, l'app lo dice e puoi scrivere a mano (o usare il microfono della tastiera).
 
+## Oggetti: aggiunta veloce
+
+1. **📦 Oggetti → ⚡ Aggiunta veloce → 📷 Scatta**: una foto per ogni oggetto, si salva da sola senza nome.
+   Con **🖼️ Galleria** puoi scegliere più foto insieme: ogni foto diventa un oggetto.
+2. Aspetta che le foto abbiano la spunta ✅ prima di chiudere l'app. Se una non parte, premi **🔄 Riprova**.
+3. Quando hai tempo, premi **📝 Da completare**: tocca una foto, scrivi cos'è e premi **Salva**.
+
 ## Il calendario
 
 - Scadenze, impegni e bollette da pagare finiscono nel calendario **🏠 Casa Santoro/Longobardi**,

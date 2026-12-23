@@ -1888,6 +1888,7 @@ function ogFiltrati() {
   let l = S.oggetti.filter(o => q.every(w => ogTesto(o).includes(w)));
   if (S.ogF === 'guasti') l = l.filter(o => o.funziona === 'no' || o.funziona === 'rip');
   if (S.ogF === 'spesa') l = l.filter(o => inSpesa(o.nome));
+  if (S.ogF === 'dacomp') l = l.filter(senzaNome);
   return l.sort((a, b) => a.nome.localeCompare(b.nome));
 }
 function ogRisultati() {
@@ -1895,11 +1896,12 @@ function ogRisultati() {
   let h = `<div class="mini" style="margin:6px 2px">${l.length} di ${S.oggetti.length} oggetti</div>`;
   if (!l.length && q) h += `<div class="card"><div class="empty"><b>🤷</b>Non risulta niente per “${esc(q)}”.<br>Se ti serve, puoi comprarlo senza paura di averlo già.</div>
     <div class="azioni"><button class="btn sec" onclick="ogInSpesa('${esc(q).replace(/'/g, '')}')">🛒 Metti “${esc(q)}” in spesa</button></div></div>`;
+  else if (!l.length && S.ogF === 'dacomp') h += `<div class="card"><div class="empty"><b>👍</b>Niente da completare: tutti gli oggetti hanno un nome.</div></div>`;
   else if (!l.length) h += `<div class="card"><div class="empty"><b>📦</b>Ancora vuoto. Premi “Nuovo oggetto” e fai una foto a ciò che hai in casa.</div></div>`;
   else h += `<div class="ogrid">${l.map(o => `<div class="ogc" onclick="apriOggetto('${o.id}')">
-      ${o.mini ? `<img src="${o.mini}" alt="">` : '<div class="ph">📦</div>'}
-      <div class="t"><b>${esc(o.nome)}</b>${esc(o.luogo || o.categoria || '')}
-      <div>${o.quantita && o.quantita !== '1' ? `<span class="chip">x${esc(o.quantita)}</span>` : ''}${o.funziona === 'no' ? '<span class="chip rosso">non funziona</span>' : o.funziona === 'rip' ? '<span class="chip rosso">da riparare</span>' : ''}${inSpesa(o.nome) ? '<span class="chip">🛒 in spesa</span>' : ''}</div></div></div>`).join('')}</div>`;
+      ${o.mini ? `<img src="data:image/jpeg;base64,${o.mini}" alt="">` : '<div class="ph">📦</div>'}
+      <div class="t"><b>${esc(o.nome || 'Senza nome')}</b>${esc(o.luogo || o.categoria || '')}
+      <div>${senzaNome(o) ? '<span class="chip">📝 da completare</span>' : ''}${o.quantita && o.quantita !== '1' ? `<span class="chip">x${esc(o.quantita)}</span>` : ''}${o.funziona === 'no' ? '<span class="chip rosso">non funziona</span>' : o.funziona === 'rip' ? '<span class="chip rosso">da riparare</span>' : ''}${inSpesa(o.nome) ? '<span class="chip">🛒 in spesa</span>' : ''}</div></div></div>`).join('')}</div>`;
   return h;
 }
 function vistaOggetti() {
@@ -1909,10 +1911,72 @@ function vistaOggetti() {
     <button class="btn sec" onclick="apriOggetto();voceAvvia()" title="Detta un oggetto" aria-label="Detta un oggetto">🎤</button>
     <button class="btn" onclick="apriOggetto()">➕</button></div>
     <div class="pick" style="margin:8px 0">${[['', 'Tutti'], ['guasti', '🔧 Guasti'], ['spesa', '🛒 In spesa']].map(f => `<button type="button" class="${S.ogF === f[0] ? 'on' : ''}" onclick="S.ogF='${f[0]}';render()">${f[1]}</button>`).join('')}</div>
+    <div id="ogVel">${ogBarraVeloce()}</div>
     <div id="ogRis">${ogRisultati()}</div>`;
   return h;
 }
 function ogAggiorna() { const b = $('#ogRis'); if (b) b.innerHTML = ogRisultati(); }
+
+/* ---- Aggiunta veloce: una foto = un oggetto salvato subito senza nome; il nome si mette dopo, da "Da completare" ---- */
+const senzaNome = o => !String(o.nome || '').trim();
+let VEL = []; // foto di questa sessione: { file, o, foto, mini, stato: attesa / invio / ok / errore }
+let velOccupata = false;
+function ogBarraVeloce() {
+  const n = S.oggetti.filter(senzaNome).length, inCorso = VEL.filter(v => v.stato !== 'ok').length;
+  return `<div class="pick" style="margin:8px 0"><button type="button" onclick="apriVeloce()">⚡ Aggiunta veloce${inCorso ? ` (${inCorso} da salvare)` : ''}</button>
+    <button type="button" class="${S.ogF === 'dacomp' ? 'on' : ''}" onclick="S.ogF=S.ogF==='dacomp'?'':'dacomp';render()">📝 Da completare${n ? ` (${n})` : ''}</button></div>`;
+}
+function apriVeloce() {
+  if (VEL.every(v => v.stato === 'ok')) VEL = [];
+  apriFinestra(`<h3>⚡ Aggiunta veloce<button class="icon-btn x" onclick="chiudiFinestra()">✕</button></h3>
+    <p class="mini">Una foto per ogni oggetto: la salvo subito e passi al prossimo. I nomi li metti dopo, da “📝 Da completare”.</p>
+    <div class="azioni" style="justify-content:flex-start"><button class="btn" onclick="velScegli(true)">📷 Scatta</button><button class="btn sec" onclick="velScegli(false)">🖼️ Galleria</button></div>
+    <div id="velStato"></div>
+    <div class="azioni"><button class="btn sec" onclick="chiudiFinestra()">Ho finito</button></div>`);
+  velDisegna();
+}
+function velScegli(camera) {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'image/*';
+  if (camera) i.capture = 'environment'; else i.multiple = true;
+  i.onchange = () => velAggiungi([...i.files]); i.click();
+}
+function velAggiungi(files) {
+  const foto = files.filter(f => f.type.startsWith('image/'));
+  if (foto.length < files.length) toast('Prendo solo le foto 🙂');
+  // l'id lo scelgo qui: se riprovo dopo un errore, lo stesso oggetto non viene salvato due volte
+  foto.forEach(file => VEL.push({ file, foto: null, mini: '', stato: 'attesa', id: [...crypto.getRandomValues(new Uint8Array(4))].map(b => b.toString(16).padStart(2, '0')).join('') }));
+  velDisegna(); velInvia();
+}
+// Una foto alla volta, in ordine: intanto si puo' scattare la prossima o chiudere la finestra
+async function velInvia() {
+  if (velOccupata) return;
+  velOccupata = true;
+  let v;
+  while ((v = VEL.find(x => x.stato === 'attesa'))) {
+    v.stato = 'invio'; velDisegna();
+    try {
+      if (!v.foto) {
+        const p = await preparaFile(v.file);
+        v.mini = await ogRimpicciolisci(p.base64, 220, 0.6); velDisegna();
+        v.foto = await api('caricaFile', 'Inventario', 'Oggetto - senza nome - ' + p.nome, p.mime, p.base64);
+      }
+      const r = await api('salva', 'Oggetti', { id: v.id, nome: '', categoria: '', luogo: '', quantita: '1', funziona: 'si', tags: '', note: '', foto: JSON.stringify([v.foto]), mini: v.mini });
+      const i = S.oggetti.findIndex(x => x.id === r.obj.id); if (i >= 0) S.oggetti[i] = r.obj; else S.oggetti.push(r.obj);
+      v.stato = 'ok'; v.file = null;
+    } catch (e) { v.stato = 'errore'; errore(e); }
+    velDisegna();
+  }
+  velOccupata = false;
+}
+function velRiprova() { VEL.forEach(v => { if (v.stato === 'errore') v.stato = 'attesa'; }); velDisegna(); velInvia(); }
+function velDisegna() {
+  const barra = $('#ogVel'); if (barra) { barra.innerHTML = ogBarraVeloce(); ogAggiorna(); }
+  const b = $('#velStato'); if (!b) return;
+  const n = s => VEL.filter(v => v.stato === s).length, ok = n('ok'), ko = n('errore'), corso = n('attesa') + n('invio');
+  b.innerHTML = !VEL.length ? '' : `<div style="margin:10px 0"><b>${ok === 1 ? '1 salvata' : ok + ' salvate'}</b>${corso ? ` · ⏳ ${corso} in corso (non chiudere l'app)` : ''}${ko ? ` · ❌ ${ko} non ${ko === 1 ? 'salvata' : 'salvate'} <button class="btn sec" onclick="velRiprova()">🔄 Riprova</button>` : ''}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px">${VEL.map(v => `<div style="position:relative;width:64px;height:64px;border-radius:10px;overflow:hidden;background:var(--primary-soft)">${v.mini ? `<img src="data:image/jpeg;base64,${v.mini}" alt="" style="width:100%;height:100%;object-fit:cover">` : ''}<span style="position:absolute;right:3px;bottom:1px">${v.stato === 'ok' ? '✅' : v.stato === 'errore' ? '❌' : '⏳'}</span></div>`).reverse().join('')}</div>`;
+}
+window.addEventListener('beforeunload', e => { if (VEL.some(v => v.stato !== 'ok')) { e.preventDefault(); e.returnValue = ''; } });
 
 // rimpicciolisce una foto (base64 jpeg) per la miniatura
 function ogRimpicciolisci(base64, max, q) {
@@ -1934,8 +1998,8 @@ function apriOggetto(id) {
   const o = x ? Object.assign({}, x) : { nome: S.ogQ || '', categoria: '', luogo: '', quantita: '1', funziona: 'si', tags: '', note: '', foto: '[]', mini: '' };
   O = { o, foto: JSON.parse(o.foto || '[]'), mini: o.mini || '', ai: '', nuovi: [] };
   const cat = [...new Set(S.oggetti.map(v => v.categoria).filter(Boolean))].sort(), luo = [...new Set(S.oggetti.map(v => v.luogo).filter(Boolean))].sort();
-  apriFinestra(`<h3>${x ? '✏️ ' + esc(o.nome) : '📦 Nuovo oggetto'}<button class="icon-btn x" onclick="ogAnnulla()">✕</button></h3>
-    <div class="azioni" style="justify-content:flex-start"><button class="btn sec" onclick="ogScegliFoto(true,ogFoto)">📷 Scatta</button><button class="btn sec" onclick="ogScegliFoto(false,ogFoto)">🖼️ Galleria</button>${x ? '' : '<button class="btn sec" id="oMic" onclick="voceAvvia()">🎤 Detta</button>'}
+  apriFinestra(`<h3>${x ? (senzaNome(o) ? '📝 Dai un nome' : '✏️ ' + esc(o.nome)) : '📦 Nuovo oggetto'}<button class="icon-btn x" onclick="ogAnnulla()">✕</button></h3>
+    <div class="azioni" style="justify-content:flex-start"><button class="btn sec" onclick="ogScegliFoto(true,ogFoto)">📷 Scatta</button><button class="btn sec" onclick="ogScegliFoto(false,ogFoto)">🖼️ Galleria</button>${x && !senzaNome(o) ? '' : '<button class="btn sec" id="oMic" onclick="voceAvvia()">🎤 Detta</button>'}
 </div>
     <div id="oVoce" class="voce" role="status" hidden></div>
     <div id="ogFoto" style="margin:8px 0"></div>
